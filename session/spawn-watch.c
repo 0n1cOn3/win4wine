@@ -118,17 +118,20 @@ static int cull(Watched *w, const char *name)
 {
     size_t n = w->members->len;
     if (n <= (size_t)rate) return 0;
+    /* A burst is never natural: all of the kind die, not only the young ones,
+     * and the loop that started them has to begin anew (which the cooldown
+     * below throttles). */
     int killed = 0;
-    for (size_t i = (size_t)rate; i < n; i++) {
+    for (size_t i = 0; i < n; i++) {
         pid_t pid = g_array_index(w->members, Member, i).pid;
         if (pid > 1 && kill(pid, SIGKILL) == 0) killed++;
     }
-    g_array_remove_range(w->members, (size_t)rate, n - (size_t)rate);
+    g_array_remove_range(w->members, 0, n);
     w->last_kill = time(NULL);
     time_t now = time(NULL);
     if (now - w->last_say >= 5) {
         w->last_say = now;
-        printf("spawn-watch: %s grew by more than %.0f in %.0f s: %d killed\n",
+        printf("spawn-watch: %s grew by more than %.0f in %.0f s: all %d killed\n",
                name, rate, window, killed);
         fflush(stdout);
     }
