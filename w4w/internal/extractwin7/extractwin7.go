@@ -49,7 +49,7 @@ const rtGroupIcon = 14
 const ExtractVersion = 49
 
 // languages: the image's language -> our language (the session's and the prefix's).
-var languages = map[string]string{"ja-JP": "ja", "en-US": "en"}
+var languages = map[string]string{"ja-JP": "ja", "en-US": "en", "de-DE": "de"}
 
 // system32: Windows 7's shell and the DLLs it uses from Windows 7
 // (`w4w win7` says which are loaded only by the shell and which only

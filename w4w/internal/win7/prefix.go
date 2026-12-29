@@ -29,7 +29,7 @@ const (
 	tempPrefix = ".w7-stage-"
 )
 
-var locales = map[string]string{"ja": "ja_JP.UTF-8", "en": "en_US.UTF-8"}
+var locales = map[string]string{"ja": "ja_JP.UTF-8", "en": "en_US.UTF-8", "de": "de_DE.UTF-8"}
 
 // Windows 7's names of shell items whose registration wine.inf writes with Wine's own string.
 var names = [][2]string{
