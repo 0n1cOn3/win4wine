@@ -270,7 +270,7 @@ helper w7-render tests/w7-render.c "pangocairo gdk-pixbuf-2.0" -I"$root/greeter"
 # (session/prefix-update.c) and what the session's programs in C share (session/w4w.c).
 helper supervisor session/supervisor.c "xcb xcb-randr glib-2.0" -I"$root/session" "$root/session/screen.c" \
     "$root/session/dpi.c" "$root/session/logoff.c" "$root/session/xsettings.c" "$root/session/shells.c" \
-    "$root/session/prefix-update.c" "$root/session/w4w.c" -lm
+    "$root/session/prefix-update.c" "$root/session/w4w.c" "$root/session/spawn-watch.c" -lm
 # The keyboard layout of XP's input languages (session/keyboard.c), for the
 # supervisor, proxy.exe, the Wayland session and w4w extras.
 helper keyboard session/keyboard.c glib-2.0 -I"$root/session" "$root/session/w4w.c" -lm
