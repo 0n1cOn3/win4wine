@@ -483,7 +483,8 @@ Windows 7 のシェルのために足した Wine のパッチは、`wine/patches
 - Snipping Tool で「名前を付けて保存」のボタンを押すと、その下のキャンバスにペンの点が付くことがあります（保存したファイルには入りません）。
 - ログオン画面（`--greeter`）の「コンピューターの簡単操作」のボタンは何もしません。
   左上の入力言語のボタンはありません。
-- 確かめたのは日本語版の Windows 7 Professional SP1（x64）です。英語版は、取り出したファイルの ja-JP の MUI を、Microsoft の英語の言語パック（KB2483139）の en-US のものに入れ替えて確かめました（ログオン画面、「ようこそ」「ログオフしています」、スタートメニュー、フォルダーウィンドウ、ファイルのダイアログ。X11 と Wayland）。字体は Segoe UI、ロケールは `en_US.UTF-8` です。英語版のメディアそのものはまだ試していません。
+- - A German Windows 7 Professional SP1 (x64) media was extracted and set up on Fedora 43 (Wayland): extraction, setup, and the session ran in German (locale de_DE.UTF-8, the German MUI files of the medium). Reported by a user as working (issue #120).
+確かめたのは日本語版の Windows 7 Professional SP1（x64）です。英語版は、取り出したファイルの ja-JP の MUI を、Microsoft の英語の言語パック（KB2483139）の en-US のものに入れ替えて確かめました（ログオン画面、「ようこそ」「ログオフしています」、スタートメニュー、フォルダーウィンドウ、ファイルのダイアログ。X11 と Wayland）。字体は Segoe UI、ロケールは `en_US.UTF-8` です。英語版のメディアそのものはまだ試していません。
 - ネットワークは「ネットワーク接続」と「ネットワークと共有センター」と通知領域のアイコン（上）です。ネットワークの場所（「パブリック
   ネットワーク」のリンクのウィザードは Windows 7 の Aero ウィザードで、Wine の comctl32 にその形が無いので開きません）、接続の
   「状態」の接続の有無、「無効にする」「診断する」、ホームグループはまだです。ケーブルを抜くなどすると、通知領域のアイコン（赤い×）とフライアウト（「接続されていません」）は
