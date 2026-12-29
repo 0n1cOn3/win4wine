@@ -19,6 +19,7 @@
 #include "screen.h"
 #include "shells.h"
 #include "w4w.h"
+#include "spawn-watch.h"
 #include "xsettings.h"
 
 #include <dirent.h>
@@ -2213,7 +2214,8 @@ static void run(void)
              * without an event this client sees; check every second. */
             double next_due = run_due();
             Proc *procs[] = { S.wm, im, frames, proxy, shell };
-            wait_for(procs, 5, ready && missing < 0 ? next_due : 1);
+            spawn_watch_tick();
+        wait_for(procs, 5, ready && missing < 0 ? next_due : 1);
         }
         if (S.stopping)
             break;
@@ -2555,6 +2557,12 @@ static void setup(const char *config_path)
     S.wine_envs = g_ptr_array_new();
     g_ptr_array_add(S.wine_envs, S.env);
     S.readiness_timeout = json_number(S.config, "readiness_timeout", 30, &valid);
+{
+        Json *watch = json_get(S.config, "spawn_watch");
+        gboolean enabled = !(watch && watch->type == J_BOOL && !watch->boolean);
+        spawn_watch_configure(json_number(S.config, "spawn_rate", 12, &valid),
+                              json_number(S.config, "spawn_window", 3, &valid), enabled);
+    }
     if (!valid)
         fatal("Invalid readiness_timeout");
     S.failures = (int)json_number(S.config, "failures", 3, &valid);
