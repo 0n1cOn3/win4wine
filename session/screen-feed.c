@@ -15,6 +15,8 @@
  *
  * License LGPL-2.1-or-later, as the rest of the session's files.
  */
+#define _GNU_SOURCE
+#include <sys/file.h>
 #include <ctype.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -24,7 +26,6 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
-#define _GNU_SOURCE
 #include <sys/syscall.h>
 #include <linux/memfd.h>
 #include <wayland-client.h>
@@ -156,13 +157,17 @@ static int feed_open(size_t size)
     snprintf(path, sizeof(path), "%s/win4wine-screen-feed", runtime);
     int fd = open(path, O_RDWR | O_CREAT, 0600);
     if (fd < 0) return -1;
-    size_t total = sizeof(struct feed_header) + size;
+    /* never shrink the file: a reader over an older, larger mapping would
+     * fault with SIGBUS past the new end */
+    size_t total = sizeof(struct feed_header) + (size > shm_size ? size : shm_size);
     if (ftruncate(fd, (off_t)total) < 0) { close(fd); return -1; }
     void *map = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (map == MAP_FAILED) return -1;
     struct feed_header *h = map;
     h->magic = FEED_MAGIC;
+    /* release the superseded mapping */
+    if (shm_frame) munmap(shm_header, sizeof(struct feed_header) + shm_size);
     shm_frame = (unsigned char *)map + sizeof(struct feed_header);
     shm_header = h;
     shm_size = size;
@@ -220,7 +225,10 @@ static unsigned char *capture_screen(unsigned *out_width, unsigned *out_height)
                         unsigned x = ox + col < width ? ox + col : width - 1;
                         unsigned char *o = rgb + ((size_t)y * width + x) * 3;
                         const unsigned char *p = in + col * 4;
-                        int bgr = out->format == WL_SHM_FORMAT_XRGB8888 || out->format == WL_SHM_FORMAT_ARGB8888;
+                        int bgr;
+                        if (out->format == WL_SHM_FORMAT_XRGB8888 || out->format == WL_SHM_FORMAT_ARGB8888) bgr = 1;
+                        else if (out->format == WL_SHM_FORMAT_XBGR8888 || out->format == WL_SHM_FORMAT_ABGR8888) bgr = 0;
+                        else continue; /* a format this copy loop cannot decode */
                         o[0] = bgr ? p[2] : p[0];
                         o[1] = p[1];
                         o[2] = bgr ? p[0] : p[2];
@@ -251,6 +259,15 @@ int main(void)
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
     signal(SIGPIPE, SIG_IGN);
+    /* one writer per user: a second instance would corrupt the seqlock */
+    char lock_path[256];
+    snprintf(lock_path, sizeof(lock_path), "%s/win4wine-screen-feed.lock", getenv("XDG_RUNTIME_DIR") ? getenv("XDG_RUNTIME_DIR") : "/tmp");
+    int lock_fd = open(lock_path, O_RDWR | O_CREAT, 0600);
+    if (lock_fd < 0 || flock(lock_fd, LOCK_EX | LOCK_NB) < 0)
+    {
+        fprintf(stderr, "screen-feed: another instance holds the lock\n");
+        return 1;
+    }
 
     unsigned frame_width = 0, frame_height = 0;
     while (!stopping)
@@ -260,19 +277,19 @@ int main(void)
         if (rgb && width && height)
         {
             size_t size = (size_t)width * height * 3;
-            if (!shm_frame || shm_size != size ||
-                shm_header->width != width || shm_header->height != height)
+            if (!shm_frame || shm_size != size)
             {
                 if (feed_open(size) != 0) { free(rgb); sleep(1); continue; }
-                shm_header->width = width;
-                shm_header->height = height;
-                shm_header->stride = width * 3;
             }
             __sync_synchronize();
-            shm_header->seq = __sync_add_and_fetch(&shm_header->seq, 1); /* odd: writing */
+            unsigned int seq = shm_header->seq + 1; /* odd: writing */
+            shm_header->seq = seq;
+            shm_header->width = width;
+            shm_header->height = height;
+            shm_header->stride = width * 3;
             memcpy(shm_frame, rgb, size);
             __sync_synchronize();
-            shm_header->seq = __sync_add_and_fetch(&shm_header->seq, 1); /* even: stable */
+            shm_header->seq = seq + 1; /* even: stable */
         }
         free(rgb);
         /* The frame file is only read on captures; a few a second are plenty. */

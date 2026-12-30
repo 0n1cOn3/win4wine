@@ -2115,7 +2115,7 @@ static void run(void)
         g_strfreev(command);
     }
     g_free(feed);
-    Proc *im = start_input_method();    Proc *im = start_input_method();
+    Proc *im = start_input_method();
     GArray *im_restarts = g_array_new(FALSE, FALSE, sizeof(double));
     /* The keyboard layout is set meanwhile; Wine reads it when it starts. */
     Proc *layout = keyboard();
