@@ -2103,7 +2103,19 @@ static void run(void)
     } else
         say("No notification bridge at %s: run bridge-wm/build.sh (scripts/setup.sh does)", notify_bridge);
     g_free(notify_bridge);
-    Proc *im = start_input_method();
+
+    /* The screen feed keeps the composed screen in a shared file, so that
+     * Wine's screen captures can hold the Linux applications too (the Wine
+     * patch winex11-external-screen-feed). */
+    char *feed = bridge("screen-feed");
+    if (is_executable(feed))
+    {
+        char **command = strv_new(feed, NULL);
+        spawn(command, "screen-feed");
+        g_strfreev(command);
+    }
+    g_free(feed);
+    Proc *im = start_input_method();    Proc *im = start_input_method();
     GArray *im_restarts = g_array_new(FALSE, FALSE, sizeof(double));
     /* The keyboard layout is set meanwhile; Wine reads it when it starts. */
     Proc *layout = keyboard();

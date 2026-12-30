@@ -1,7 +1,7 @@
 From: OpenClaw <openclaw@localhost>
 Subject: [PATCH] winex11: read screen captures from the session screen feed
 
-Purpose: the Linux applications are Wayland clients and are not in
+Purpose: the Linux applications are Wayland clients and are not part of
 Xwayland's window tree, so a composed read of the screen (Snipping Tool,
 Print Screen as a picture, anything that reads a screen device context)
 shows the windows beneath them instead of the applications.
@@ -17,7 +17,7 @@ Scope: only with WIN4WINE_EXTERNAL_SHELL on a rootless X server, and only
 when the feed answers. A session without the feed keeps the existing path.
 ---
 diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
-index 72070c3..bc7a7c3 100644
+index 72070c3..4d02512 100644
 --- a/dlls/winex11.drv/bitblt.c
 +++ b/dlls/winex11.drv/bitblt.c
 @@ -652,6 +652,85 @@ static void compose_screen( Pixmap pixmap, GC gc, int x, int y, int width, int h
@@ -65,7 +65,7 @@ index 72070c3..bc7a7c3 100644
 +    /* wait for a stable frame: the counter is odd while it is written */
 +    for (tries = 0; seq & 1 && tries < 200; tries++)
 +    {
-+        usleep( 100 );
++        struct timespec delay = {0, 100 * 1000}; nanosleep( &delay, NULL );
 +        fseek( file, 16, SEEK_SET );
 +        if (fread( header, 1, 4, file ) != 4) break;
 +        seq = header[0] | header[1] << 8 | header[2] << 16 | (unsigned)header[3] << 24;
