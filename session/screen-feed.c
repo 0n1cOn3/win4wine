@@ -274,7 +274,6 @@ int main(void)
             __sync_synchronize();
             shm_header->seq = __sync_add_and_fetch(&shm_header->seq, 1); /* even: stable */
         }
-        fprintf(stderr, "screen-feed: cycle w=%u h=%u got=%d\n", width, height, rgb != NULL);
         free(rgb);
         /* The frame file is only read on captures; a few a second are plenty. */
         for (int i = 0; i < 5 && !stopping; i++) usleep(100 * 1000);
