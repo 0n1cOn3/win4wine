@@ -20,7 +20,11 @@ diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
 index 72070c3..4d02512 100644
 --- a/dlls/winex11.drv/bitblt.c
 +++ b/dlls/winex11.drv/bitblt.c
-@@ -652,6 +652,85 @@ static void compose_screen( Pixmap pixmap, GC gc, int x, int y, int width, int h
+diff --git a/dlls/winex11.drv/bitblt.c b/dlls/winex11.drv/bitblt.c
+index 72070c3..dbf1a77 100644
+--- a/dlls/winex11.drv/bitblt.c
++++ b/dlls/winex11.drv/bitblt.c
+@@ -652,6 +652,103 @@ static void compose_screen( Pixmap pixmap, GC gc, int x, int y, int width, int h
      XFree( children );
  }
  
@@ -62,51 +66,69 @@ index 72070c3..4d02512 100644
 +    stride = header[12] | header[13] << 8 | header[14] << 16 | (unsigned)header[15] << 24;
 +    seq = header[16] | header[17] << 8 | header[18] << 16 | (unsigned)header[19] << 24;
 +    if (fw < (unsigned)(x + width) || fh < (unsigned)(y + height) || !stride) { fclose( file ); return FALSE; }
-+    /* wait for a stable frame: the counter is odd while it is written */
-+    for (tries = 0; seq & 1 && tries < 200; tries++)
-+    {
-+        struct timespec delay = {0, 100 * 1000}; nanosleep( &delay, NULL );
-+        fseek( file, 16, SEEK_SET );
-+        if (fread( header, 1, 4, file ) != 4) break;
-+        seq = header[0] | header[1] << 8 | header[2] << 16 | (unsigned)header[3] << 24;
-+    }
-+    if (seq & 1) { fclose( file ); return FALSE; }
 +
-+    image = XCreateImage( gdi_display, vis->visual, vis->depth, ZPixmap, 0, NULL, width, height, 32, 0 );
-+    if (!image) { fclose( file ); return FALSE; }
-+    image->data = malloc( (size_t)image->bytes_per_line * height );
-+    if (!image->data) { XDestroyImage( image ); fclose( file ); return FALSE; }
-+
-+    /* the feed holds rows of RGB; X's ZPixmap on these depths is BGR order */
-+    fseek( file, 20 + ((size_t)y * fw + x) * 3, SEEK_SET );
-+    for (row = 0; row < (unsigned)height; row++)
++    /* The writer's sequence counter is odd while the frame is inconsistent.
++     * Read the metadata, then the pixels, then the counter again: only a
++     * matching even pair makes the picture trustworthy; anything else is
++     * retried a few times. */
++    BOOL served = FALSE;
++    for (int attempt = 0; attempt < 5 && !served; attempt++)
 +    {
-+        unsigned char *out = (unsigned char *)image->data + (size_t)row * image->bytes_per_line;
-+        for (col = 0; col < (unsigned)width; col++)
++        unsigned magic2, fw2, fh2, stride2, seq_before;
++        unsigned char hdr[20];
++        fseek( file, 0, SEEK_SET );
++        if (fread( hdr, 1, sizeof(hdr), file ) != sizeof(hdr)) break;
++        magic2 = hdr[0] | hdr[1] << 8 | hdr[2] << 16 | (unsigned)hdr[3] << 24;
++        fw2 = hdr[4] | hdr[5] << 8 | hdr[6] << 16 | (unsigned)hdr[7] << 24;
++        fh2 = hdr[8] | hdr[9] << 8 | hdr[10] << 16 | (unsigned)hdr[11] << 24;
++        stride2 = hdr[12] | hdr[13] << 8 | hdr[14] << 16 | (unsigned)hdr[15] << 24;
++        seq_before = hdr[16] | hdr[17] << 8 | hdr[18] << 16 | (unsigned)hdr[19] << 24;
++        if (magic2 != 0x57345746 || (seq_before & 1)) { usleep( 200 * 1000 ); continue; }
++        if (fw2 < (unsigned)(x + width) || fh2 < (unsigned)(y + height) || !stride2) break;
++
++        image = XCreateImage( gdi_display, vis->visual, vis->depth, ZPixmap, 0, NULL, width, height, 32, 0 );
++        if (!image) break;
++        image->data = malloc( (size_t)image->bytes_per_line * height );
++        if (!image->data) { XDestroyImage( image ); break; }
++
++        BOOL torn = FALSE;
++        fseek( file, 20 + ((size_t)y * fw2 + x) * 3, SEEK_SET );
++        for (row = 0; row < (unsigned)height && !torn; row++)
 +        {
-+            unsigned char in[3];
-+            if (fread( in, 1, 3, file ) != 3)
++            unsigned char *out = (unsigned char *)image->data + (size_t)row * image->bytes_per_line;
++            for (col = 0; col < (unsigned)width; col++)
 +            {
-+                XDestroyImage( image );
-+                free( image->data );
-+                fclose( file );
-+                return FALSE;
++                unsigned char in[3];
++                if (fread( in, 1, 3, file ) != 3) { torn = TRUE; break; }
++                out[col * 4 + 0] = in[2];
++                out[col * 4 + 1] = in[1];
++                out[col * 4 + 2] = in[0];
 +            }
-+            out[col * 4 + 0] = in[2];
-+            out[col * 4 + 1] = in[1];
-+            out[col * 4 + 2] = in[0];
++            fseek( file, 20 + ((size_t)(y + row + 1) * fw2 + x) * 3, SEEK_SET );
 +        }
-+        fseek( file, 20 + ((size_t)(y + row + 1) * fw + x) * 3, SEEK_SET );
++        fseek( file, 16, SEEK_SET );
++        unsigned seq_after = 0;
++        if (fread( hdr, 1, 4, file ) != 4) torn = TRUE;
++        else seq_after = hdr[0] | hdr[1] << 8 | hdr[2] << 16 | (unsigned)hdr[3] << 24;
++        if (!torn && seq_after == seq_before && !(seq_after & 1))
++        {
++            XPutImage( gdi_display, pixmap, gc, image, 0, 0, 0, 0, width, height );
++            served = TRUE;
++        }
++        XDestroyImage( image );
++        image = NULL;
++        if (!served) usleep( 200 * 1000 );
 +    }
 +    fclose( file );
-+    XPutImage( gdi_display, pixmap, gc, image, 0, 0, 0, 0, width, height );
++    if (!served) return FALSE;
++
 +    XDestroyImage( image );
 +    return TRUE;
 +}
  /***********************************************************************
   *           BITBLT_GetDstArea
   *
-@@ -1427,8 +1506,13 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
+@@ -1427,8 +1524,13 @@ DWORD X11DRV_GetImage( PHYSDEV dev, BITMAPINFO *info,
  
          XSetGraphicsExposures( gdi_display, gc, False );
          if (is_rootless_screen( physdev->drawable ))

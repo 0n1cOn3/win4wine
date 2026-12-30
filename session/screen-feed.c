@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/syscall.h>
@@ -146,7 +147,7 @@ struct feed_header
 };
 
 static unsigned char *shm_frame;
-static size_t shm_size;
+static size_t shm_size, shm_capacity;
 static struct feed_header *shm_header;
 
 static int feed_open(size_t size)
@@ -157,25 +158,28 @@ static int feed_open(size_t size)
     snprintf(path, sizeof(path), "%s/win4wine-screen-feed", runtime);
     int fd = open(path, O_RDWR | O_CREAT, 0600);
     if (fd < 0) return -1;
-    /* never shrink the file: a reader over an older, larger mapping would
-     * fault with SIGBUS past the new end */
-    size_t total = sizeof(struct feed_header) + (size > shm_size ? size : shm_size);
+    /* never shrink: readers keep their mapping across resizes */
+    struct stat st = {0};
+    if (fstat(fd, &st) == 0 && (size_t)st.st_size > shm_capacity)
+        shm_capacity = (size_t)st.st_size;
+    size_t needed = sizeof(struct feed_header) + size;
+    size_t total = needed > shm_capacity ? needed : shm_capacity;
     if (ftruncate(fd, (off_t)total) < 0) { close(fd); return -1; }
     void *map = mmap(NULL, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     close(fd);
     if (map == MAP_FAILED) return -1;
     struct feed_header *h = map;
     h->magic = FEED_MAGIC;
+    h->seq &= ~1u; /* a dead writer's odd counter must not become our even */
     /* release the superseded mapping */
-    if (shm_frame) munmap(shm_header, sizeof(struct feed_header) + shm_size);
+    if (shm_frame) munmap(shm_header, shm_capacity);
+    shm_capacity = total;
     shm_frame = (unsigned char *)map + sizeof(struct feed_header);
     shm_header = h;
     shm_size = size;
     return 0;
 }
 
-/* The composed screen: outputs side by side, as Xwayland's root sees them on
- * the single-monitor setups the sessions run. NULL when nothing copied. */
 static unsigned char *capture_screen(unsigned *out_width, unsigned *out_height)
 {
     struct wl_display *wl = wl_display_connect(NULL);
@@ -281,9 +285,9 @@ int main(void)
             {
                 if (feed_open(size) != 0) { free(rgb); sleep(1); continue; }
             }
-            __sync_synchronize();
             unsigned int seq = shm_header->seq + 1; /* odd: writing */
             shm_header->seq = seq;
+            __sync_synchronize();
             shm_header->width = width;
             shm_header->height = height;
             shm_header->stride = width * 3;
