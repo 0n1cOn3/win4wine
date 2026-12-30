@@ -73,28 +73,30 @@ static gboolean wine_name(const char *name)
     return n > 4 && !strcasecmp(name + n - 4, ".exe");
 }
 
-/* The process's monotonic birth time, /proc/PID/stat's starttime (field 22)
- * against /proc/uptime. -1 when it is gone or cannot be read. */
-static double birth_time(pid_t pid)
+/* A process's stat: its age in seconds and the raw starttime token (field
+ * 22), which identifies the process instance across pid reuse. FALSE when it
+ * is gone or cannot be parsed. */
+static gboolean read_stat(pid_t pid, double *age, unsigned long long *starttime)
 {
     char path[64], line[2048];
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
     FILE *f = fopen(path, "r");
-    if (!f || !fgets(line, sizeof(line), f)) { if (f) fclose(f); return -1; }
+    if (!f || !fgets(line, sizeof(line), f)) { if (f) fclose(f); return FALSE; }
     fclose(f);
     char *p = strrchr(line, ')');
-    if (!p) return -1;
-    unsigned long long starttime = 0;
-    /* fields after comm: the state (3) is a letter, starttime is 22 */
+    if (!p) return FALSE;
+    unsigned long long start = 0;
+    /* field 3 is the state's letter; starttime is field 22 */
     p++;
     while (*p == ' ') p++;
-    p++;                                  /* the state's letter */
-    for (int field = 4; field <= 22 && p && *p; field++) {
+    p++;
+    for (int field = 4; field <= 22 && p && *p; field++)
+    {
         while (*p == ' ') p++;
         char *end;
         unsigned long long value = strtoull(p, &end, 10);
-        if (end == p) return -1;
-        if (field == 22) starttime = value;
+        if (end == p) return FALSE;
+        if (field == 22) start = value;
         p = end;
     }
     long ticks = sysconf(_SC_CLK_TCK);
@@ -102,7 +104,25 @@ static double birth_time(pid_t pid)
     double uptime = 0;
     FILE *u = fopen("/proc/uptime", "r");
     if (u) { if (fscanf(u, "%lf", &uptime) != 1) uptime = 0; fclose(u); }
-    return uptime - (double)starttime / ticks;
+    *age = uptime - (double)start / ticks;
+    *starttime = start;
+    return TRUE;
+}
+
+static double birth_time(pid_t pid)
+{
+    double age = 0;
+    unsigned long long start = 0;
+    if (!read_stat(pid, &age, &start)) return -1;
+    return age;
+}
+
+/* The raw starttime of a pid, for identity checks. 0 when unreadable. */
+static unsigned long long start_time(pid_t pid)
+{
+    double age = 0;
+    unsigned long long start = 0;
+    return read_stat(pid, &age, &start) ? start : 0;
 }
 
 static gboolean member_known(Watched *w, pid_t pid)
@@ -125,43 +145,11 @@ static int cull(Watched *w, const char *name)
     for (size_t i = 0; i < n; i++)
     {
         Member *m = &g_array_index(w->members, Member, i);
-        /* re-check identity before the kill: the pid may have been reused by
-         * an unrelated process since it was seen */
-        char path[64], line[2048];
-        snprintf(path, sizeof(path), "/proc/%d/stat", (int)m->pid);
-        FILE *f = fopen(path, "r");
-        unsigned long long starttime = 0;
-        if (f && fgets(line, sizeof(line), f))
-        {
-            char *q = strrchr(line, ')');
-            if (q)
-            {
-                for (int field = 3; field <= 22 && q && *q; field++)
-                {
-                    q++;
-                    while (*q == ' ') q++;
-                    char *end;
-                    unsigned long long value = strtoull(q, &end, 10);
-                    if (end == q) break;
-                    if (field == 22) starttime = value;
-                    q = end;
-                }
-            }
-        }
-        if (f) fclose(f);
-        /* the tracked birth is the process's age: alive-seconds times the
-         * clock tick gives its start distance from the boot; compare the
-         * starttimes through the uptime */
-        double uptime = 0;
-        FILE *u = fopen("/proc/uptime", "r");
-        if (u) { if (fscanf(u, "%lf", &uptime) != 1) uptime = 0; fclose(u); }
-        double age_now = uptime - (double)starttime / 100;
-        if (age_now < 0) age_now = 0;
-        if (m->birth > age_now + 1 || age_now > m->birth + 1)
-            continue; /* a different process owns this pid now */
+        /* re-check identity before the kill: the pid may have been reused */
+        unsigned long long start = start_time(m->pid);
+        if (!start || start != m->starttime) continue;
         if (m->pid > 1 && kill(m->pid, SIGKILL) == 0) killed++;
-    }
-    g_array_remove_range(w->members, 0, n);
+    }    g_array_remove_range(w->members, 0, n);
     w->last_kill = time(NULL);
     time_t now = time(NULL);
     if (now - w->last_say >= 5) {
@@ -217,7 +205,7 @@ int spawn_watch_tick(void)
             /* aged out; keep it as a survivor by forgetting it */
             g_array_remove_index(w->members, 0);
         }
-        Member m = { pid, birth };
+        Member m = { pid, birth, now, start_time(pid) };
         g_array_append_val(w->members, m);
     }
     closedir(d);
