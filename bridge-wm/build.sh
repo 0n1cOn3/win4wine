@@ -235,6 +235,9 @@ if pkg-config --exists wayland-client xrandr && command -v wayland-scanner >/dev
     wayland-scanner private-code "$xml" "$protocol/wlr-screencopy-unstable-v1-protocol.c"
     helper screenshot session/screenshot.c "x11 xrandr gdk-pixbuf-2.0 wayland-client" -DSCREENCOPY \
         -I"$protocol" "$protocol/wlr-screencopy-unstable-v1-protocol.c"
+    # The screen feed for Wine's captures: the composed screen, again and
+    # again, into a shared file (session/screen-feed.c).
+    helper screen-feed session/screen-feed.c "wayland-client" -I"$protocol"         "$protocol/wlr-screencopy-unstable-v1-protocol.c"
 else
     helper screenshot session/screenshot.c "x11 gdk-pixbuf-2.0"
 fi

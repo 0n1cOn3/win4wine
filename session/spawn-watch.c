@@ -21,7 +21,7 @@
 
 #include "spawn-watch.h"
 
-typedef struct { pid_t pid; double birth; } Member;
+typedef struct { pid_t pid; double birth; double discovered; unsigned long long starttime; } Member;
 
 typedef struct {
     GArray *members;   /* Member, oldest first */
@@ -73,28 +73,30 @@ static gboolean wine_name(const char *name)
     return n > 4 && !strcasecmp(name + n - 4, ".exe");
 }
 
-/* The process's monotonic birth time, /proc/PID/stat's starttime (field 22)
- * against /proc/uptime. -1 when it is gone or cannot be read. */
-static double birth_time(pid_t pid)
+/* A process's stat: its age in seconds and the raw starttime token (field
+ * 22), which identifies the process instance across pid reuse. FALSE when it
+ * is gone or cannot be parsed. */
+static gboolean read_stat(pid_t pid, double *age, unsigned long long *starttime)
 {
     char path[64], line[2048];
     snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
     FILE *f = fopen(path, "r");
-    if (!f || !fgets(line, sizeof(line), f)) { if (f) fclose(f); return -1; }
+    if (!f || !fgets(line, sizeof(line), f)) { if (f) fclose(f); return FALSE; }
     fclose(f);
     char *p = strrchr(line, ')');
-    if (!p) return -1;
-    unsigned long long starttime = 0;
-    /* fields after comm: the state (3) is a letter, starttime is 22 */
+    if (!p) return FALSE;
+    unsigned long long start = 0;
+    /* field 3 is the state's letter; starttime is field 22 */
     p++;
     while (*p == ' ') p++;
-    p++;                                  /* the state's letter */
-    for (int field = 4; field <= 22 && p && *p; field++) {
+    p++;
+    for (int field = 4; field <= 22 && p && *p; field++)
+    {
         while (*p == ' ') p++;
         char *end;
         unsigned long long value = strtoull(p, &end, 10);
-        if (end == p) return -1;
-        if (field == 22) starttime = value;
+        if (end == p) return FALSE;
+        if (field == 22) start = value;
         p = end;
     }
     long ticks = sysconf(_SC_CLK_TCK);
@@ -102,7 +104,25 @@ static double birth_time(pid_t pid)
     double uptime = 0;
     FILE *u = fopen("/proc/uptime", "r");
     if (u) { if (fscanf(u, "%lf", &uptime) != 1) uptime = 0; fclose(u); }
-    return uptime - (double)starttime / ticks;
+    *age = uptime - (double)start / ticks;
+    *starttime = start;
+    return TRUE;
+}
+
+static double birth_time(pid_t pid)
+{
+    double age = 0;
+    unsigned long long start = 0;
+    if (!read_stat(pid, &age, &start)) return -1;
+    return age;
+}
+
+/* The raw starttime of a pid, for identity checks. 0 when unreadable. */
+static unsigned long long start_time(pid_t pid)
+{
+    double age = 0;
+    unsigned long long start = 0;
+    return read_stat(pid, &age, &start) ? start : 0;
 }
 
 static gboolean member_known(Watched *w, pid_t pid)
@@ -122,11 +142,14 @@ static int cull(Watched *w, const char *name)
      * and the loop that started them has to begin anew (which the cooldown
      * below throttles). */
     int killed = 0;
-    for (size_t i = 0; i < n; i++) {
-        pid_t pid = g_array_index(w->members, Member, i).pid;
-        if (pid > 1 && kill(pid, SIGKILL) == 0) killed++;
-    }
-    g_array_remove_range(w->members, 0, n);
+    for (size_t i = 0; i < n; i++)
+    {
+        Member *m = &g_array_index(w->members, Member, i);
+        /* re-check identity before the kill: the pid may have been reused */
+        unsigned long long start = start_time(m->pid);
+        if (!start || start != m->starttime) continue;
+        if (m->pid > 1 && kill(m->pid, SIGKILL) == 0) killed++;
+    }    g_array_remove_range(w->members, 0, n);
     w->last_kill = time(NULL);
     time_t now = time(NULL);
     if (now - w->last_say >= 5) {
@@ -182,7 +205,7 @@ int spawn_watch_tick(void)
             /* aged out; keep it as a survivor by forgetting it */
             g_array_remove_index(w->members, 0);
         }
-        Member m = { pid, birth };
+        Member m = { pid, birth, now, start_time(pid) };
         g_array_append_val(w->members, m);
     }
     closedir(d);
@@ -195,9 +218,13 @@ int spawn_watch_tick(void)
     g_hash_table_iter_init(&iter, watched);
     while (g_hash_table_iter_next(&iter, &key, &value)) {
         Watched *w = value;
-        /* drop the ones older than the window: they are normal residents */
-        while (w->members->len && g_array_index(w->members, Member, 0).birth > window + 1)
-            g_array_remove_index(w->members, 0);
+        /* drop every entry discovered before the window: a normal resident now. */
+        for (size_t i = w->members->len; i > 0; i--)
+        {
+            size_t idx = i - 1;
+            if (now - g_array_index(w->members, Member, idx).discovered > window + 1)
+                g_array_remove_index(w->members, idx);
+        }
         if (wall - w->last_kill >= 5)
             killed += cull(w, (const char *)key);
     }
