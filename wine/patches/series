@@ -86,7 +86,6 @@ theme/uxtheme-classic-metrics-exports.patch
 theme/uxtheme-display-properties-styles.patch
 theme/uxtheme-external-theme-refresh.patch
 display/winex11-external-rootless-screen.patch
-display/winex11-external-screen-feed.patch
 display/win32u-external-stale-activation.patch
 xp-reactos/explorer-external-folder-shell.patch
 xp-reactos/uxtheme-negative-theme-margins.patch
@@ -559,3 +558,5 @@ wine-fixes/comdlg32-documents-folder.patch
 display/winex11-win32u-flush-direct-drawing.patch
 window/winex11-external-own-move-loop.patch
 wine-fixes/ntdll-battery-energy-units.patch
+display/winex11-external-screen-feed.patch
+
