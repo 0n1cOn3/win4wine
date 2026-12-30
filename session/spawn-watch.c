@@ -21,7 +21,7 @@
 
 #include "spawn-watch.h"
 
-typedef struct { pid_t pid; double birth; } Member;
+typedef struct { pid_t pid; double birth; double discovered; unsigned long long starttime; } Member;
 
 typedef struct {
     GArray *members;   /* Member, oldest first */
@@ -122,9 +122,44 @@ static int cull(Watched *w, const char *name)
      * and the loop that started them has to begin anew (which the cooldown
      * below throttles). */
     int killed = 0;
-    for (size_t i = 0; i < n; i++) {
-        pid_t pid = g_array_index(w->members, Member, i).pid;
-        if (pid > 1 && kill(pid, SIGKILL) == 0) killed++;
+    for (size_t i = 0; i < n; i++)
+    {
+        Member *m = &g_array_index(w->members, Member, i);
+        /* re-check identity before the kill: the pid may have been reused by
+         * an unrelated process since it was seen */
+        char path[64], line[2048];
+        snprintf(path, sizeof(path), "/proc/%d/stat", (int)m->pid);
+        FILE *f = fopen(path, "r");
+        unsigned long long starttime = 0;
+        if (f && fgets(line, sizeof(line), f))
+        {
+            char *q = strrchr(line, ')');
+            if (q)
+            {
+                for (int field = 3; field <= 22 && q && *q; field++)
+                {
+                    q++;
+                    while (*q == ' ') q++;
+                    char *end;
+                    unsigned long long value = strtoull(q, &end, 10);
+                    if (end == q) break;
+                    if (field == 22) starttime = value;
+                    q = end;
+                }
+            }
+        }
+        if (f) fclose(f);
+        /* the tracked birth is the process's age: alive-seconds times the
+         * clock tick gives its start distance from the boot; compare the
+         * starttimes through the uptime */
+        double uptime = 0;
+        FILE *u = fopen("/proc/uptime", "r");
+        if (u) { if (fscanf(u, "%lf", &uptime) != 1) uptime = 0; fclose(u); }
+        double age_now = uptime - (double)starttime / 100;
+        if (age_now < 0) age_now = 0;
+        if (m->birth > age_now + 1 || age_now > m->birth + 1)
+            continue; /* a different process owns this pid now */
+        if (m->pid > 1 && kill(m->pid, SIGKILL) == 0) killed++;
     }
     g_array_remove_range(w->members, 0, n);
     w->last_kill = time(NULL);
@@ -195,9 +230,13 @@ int spawn_watch_tick(void)
     g_hash_table_iter_init(&iter, watched);
     while (g_hash_table_iter_next(&iter, &key, &value)) {
         Watched *w = value;
-        /* drop the ones older than the window: they are normal residents */
-        while (w->members->len && g_array_index(w->members, Member, 0).birth > window + 1)
-            g_array_remove_index(w->members, 0);
+        /* drop every entry discovered before the window: a normal resident now. */
+        for (size_t i = w->members->len; i > 0; i--)
+        {
+            size_t idx = i - 1;
+            if (now - g_array_index(w->members, Member, idx).discovered > window + 1)
+                g_array_remove_index(w->members, idx);
+        }
         if (wall - w->last_kill >= 5)
             killed += cull(w, (const char *)key);
     }
