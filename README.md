@@ -12,7 +12,8 @@
 </p>
 <p align="center">
   <strong>日本語</strong> ·
-  <a href=".github/readme/README.en.md">English</a>
+  <a href=".github/readme/README.en.md">English</a> ·
+  <a href=".github/readme/README.de.md">Deutsch</a>
 </p>
 
 > [!IMPORTANT]
